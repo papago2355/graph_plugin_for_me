@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Temporal Graph Memory — Live Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-deep:      #07060d;
+    --bg-panel:     rgba(22, 18, 36, 0.72);
+    --bg-panel-2:   rgba(28, 22, 46, 0.92);
+    --border:       rgba(120, 100, 200, 0.18);
+    --border-soft:  rgba(120, 100, 200, 0.10);
+    --text:         #ece9ff;
+    --text-dim:     #9892b8;
+    --text-faint:   #6b6585;
+    --accent:       #b794ff;
+    --accent-warm:  #ffb86b;
+    --accent-rose:  #ff79c6;
+    --accent-mint:  #6ef0c0;
+    --gradient-1:   linear-gradient(135deg, #7c3aed 0%, #ec4899 50%, #f59e0b 100%);
+    --gradient-2:   linear-gradient(135deg, #4f46e5 0%, #8b5cf6 100%);
+    --gradient-ai:  linear-gradient(135deg, #1e1b3a 0%, #2a2350 100%);
+    --shadow-soft:  0 8px 32px rgba(124, 58, 237, 0.12);
+    --shadow-glow:  0 0 40px rgba(183, 148, 255, 0.18);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg-deep);
+    color: var(--text);
+    overflow: hidden;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  /* Animated ambient background */
+  body::before {
+    content: "";
+    position: fixed; inset: 0;
+    background:
+      radial-gradient(800px 600px at 20% 10%, rgba(124, 58, 237, 0.12), transparent 60%),
+      radial-gradient(900px 700px at 80% 90%, rgba(236, 72, 153, 0.08), transparent 65%),
+      radial-gradient(600px 500px at 50% 50%, rgba(110, 240, 192, 0.04), transparent 70%);
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  ::selection { background: rgba(183, 148, 255, 0.35); color: #fff; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(183, 148, 255, 0.18);
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(183, 148, 255, 0.30); }
+
+  header {
+    text-align: center;
+    margin-bottom: 14px;
+    user-select: none;
+  }
+  header h1 {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    background: var(--gradient-1);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  header h1 .brain-icon {
+    font-size: 24px;
+    filter: drop-shadow(0 0 12px rgba(183, 148, 255, 0.6));
+  }
+  header .sub {
+    font-size: 12.5px;
+    color: var(--text-dim);
+    margin-top: 4px;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+  }
+
+  .layout {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 440px 1fr;
+    gap: 18px;
+    min-height: 0;
+  }
+
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: var(--shadow-soft);
+    position: relative;
+  }
+  .panel::before {
+    content: "";
+    position: absolute; inset: 0;
+    border-radius: 16px;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,0.04) 0%, transparent 30%);
+  }
+
+  .panel-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: linear-gradient(180deg, rgba(124, 58, 237, 0.08) 0%, transparent 100%);
+    position: relative;
+    z-index: 1;
+  }
+  .panel-header .title-group {
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel-header .dot-live {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent-mint);
+    box-shadow: 0 0 10px var(--accent-mint);
+    animation: livePulse 2s ease-in-out infinite;
+  }
+  @keyframes livePulse {
+    0%, 100% { opacity: 0.6; transform: scale(1); }
+    50%      { opacity: 1;   transform: scale(1.3); }
+  }
+  .chat-panel  .panel-header .title { color: #c4b5fd; }
+  .graph-panel .panel-header .title { color: var(--accent-mint); }
+
+  /* ============================================
+     CHAT PANEL
+     ============================================ */
+  .chat-body {
+    flex: 1; overflow-y: auto; padding: 18px 16px;
+    display: flex; flex-direction: column; gap: 14px;
+    scroll-behavior: smooth;
+  }
+  .chat-body::-webkit-scrollbar-thumb {
+    background: rgba(183, 148, 255, 0.25);
+  }
+
+  .empty-chat {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-faint);
+    text-align: center;
+    padding: 40px 20px;
+    gap: 8px;
+  }
+  .empty-chat .icon {
+    font-size: 38px;
+    opacity: 0.4;
+    margin-bottom: 8px;
+  }
+  .empty-chat .hint { font-size: 13px; }
+  .empty-chat .sub-hint { font-size: 11px; opacity: 0.7; margin-top: 2px; }
+
+  .msg-row {
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+    animation: msgIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes msgIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .msg-row.user { flex-direction: row-reverse; }
+
+  .avatar {
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: #fff;
+    user-select: none;
+  }
+  .avatar.user { background: var(--gradient-1); box-shadow: 0 4px 12px rgba(236, 72, 153, 0.35); }
+  .avatar.ai   { background: var(--gradient-2); box-shadow: 0 4px 12px rgba(124, 58, 237, 0.35); }
+
+  .msg {
+    max-width: calc(100% - 50px);
+    padding: 11px 15px;
+    border-radius: 16px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    position: relative;
+  }
+  .msg.user {
+    background: var(--gradient-1);
+    color: #fff;
+    border-bottom-right-radius: 6px;
+    box-shadow: 0 4px 16px rgba(236, 72, 153, 0.20);
+  }
+  .msg.ai {
+    background: var(--gradient-ai);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-bottom-left-radius: 6px;
+  }
+  .msg .typing-cursor {
+    display: inline-block;
+    width: 7px; height: 14px;
+    background: var(--accent);
+    margin-left: 2px;
+    vertical-align: text-bottom;
+    border-radius: 2px;
+    animation: cursorBlink 1s step-end infinite;
+  }
+  @keyframes cursorBlink { 50% { opacity: 0; } }
+
+  .extract-tag {
+    align-self: center;
+    font-size: 11.5px;
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: all 0.3s ease;
+    backdrop-filter: blur(10px);
+    animation: msgIn 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .extract-tag.pending {
+    color: var(--accent-warm);
+    background: rgba(255, 184, 107, 0.10);
+    border: 1px solid rgba(255, 184, 107, 0.25);
+  }
+  .extract-tag.done {
+    color: var(--accent-mint);
+    background: rgba(110, 240, 192, 0.08);
+    border: 1px solid rgba(110, 240, 192, 0.22);
+  }
+  .extract-tag.error {
+    color: #ff7a7a;
+    background: rgba(255, 122, 122, 0.10);
+    border: 1px solid rgba(255, 122, 122, 0.25);
+  }
+  .extract-tag .pulse-dot {
+    display: inline-block;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent-warm);
+    box-shadow: 0 0 8px var(--accent-warm);
+    animation: dotPulse 1.2s ease-in-out infinite;
+  }
+  @keyframes dotPulse {
+    0%, 100% { transform: scale(1);   opacity: 0.7; }
+    50%      { transform: scale(1.4); opacity: 1; }
+  }
+  .extract-tag .ms { color: var(--text-faint); font-size: 10.5px; margin-left: 2px; }
+
+  .chat-input-row {
+    border-top: 1px solid var(--border-soft);
+    padding: 12px;
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+    background: rgba(15, 12, 28, 0.6);
+    position: relative;
+    z-index: 1;
+  }
+  .chat-input-row .input-wrap {
+    flex: 1;
+    position: relative;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    transition: all 0.2s;
+  }
+  .chat-input-row .input-wrap:focus-within {
+    border-color: rgba(183, 148, 255, 0.5);
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 3px rgba(183, 148, 255, 0.10);
+  }
+  .chat-input-row textarea {
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: var(--text);
+    padding: 11px 14px;
+    font-size: 13.5px;
+    font-family: inherit;
+    resize: none;
+    min-height: 42px;
+    max-height: 140px;
+    outline: none;
+    line-height: 1.5;
+  }
+  .chat-input-row textarea::placeholder { color: var(--text-faint); }
+
+  .send-btn {
+    width: 42px; height: 42px;
+    border-radius: 12px;
+    border: none;
+    background: var(--gradient-2);
+    color: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    transition: all 0.2s;
+    box-shadow: 0 4px 14px rgba(124, 58, 237, 0.35);
+    flex-shrink: 0;
+  }
+  .send-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(124, 58, 237, 0.5);
+  }
+  .send-btn:active:not(:disabled) { transform: translateY(0); }
+  .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .send-btn svg { width: 18px; height: 18px; }
+
+  /* ============================================
+     GRAPH PANEL
+     ============================================ */
+  .graph-stats {
+    display: flex; gap: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+  .graph-stats .stat {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-soft);
+    border-radius: 999px;
+    color: var(--text-dim);
+  }
+  .graph-stats .stat .num {
+    color: var(--accent);
+    font-weight: 700;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .graph-canvas {
+    flex: 1; position: relative; overflow: hidden;
+    background:
+      radial-gradient(ellipse at center, rgba(124, 58, 237, 0.05) 0%, transparent 70%);
+  }
+  /* Grid backdrop */
+  .graph-canvas::before {
+    content: "";
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+  }
+  svg { width: 100%; height: 100%; display: block; position: relative; }
+
+  .legend {
+    position: absolute; top: 14px; right: 14px;
+    background: rgba(15, 12, 28, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 13px;
+    font-size: 11px;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    user-select: none;
+  }
+  .legend .item {
+    display: flex; align-items: center; gap: 8px;
+    margin-bottom: 5px;
+    color: var(--text-dim);
+  }
+  .legend .item:last-child { margin-bottom: 0; }
+  .legend-dot {
+    width: 11px; height: 11px; border-radius: 50%;
+    box-shadow: 0 0 8px currentColor;
+  }
+  .legend-dot.person  { background: #7dd3fc; color: #7dd3fc; }
+  .legend-dot.place   { background: #6ef0c0; color: #6ef0c0; }
+  .legend-dot.event   { background: #ffb86b; color: #ffb86b; }
+  .legend-dot.concept { background: #d8b4fe; color: #d8b4fe; }
+  .legend-dot.time    { background: #ff8a8a; color: #ff8a8a; }
+
+  .empty-hint {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 6px;
+    color: var(--text-faint);
+    font-size: 13px;
+    pointer-events: none;
+    text-align: center;
+  }
+  .empty-hint .big-icon {
+    font-size: 48px; opacity: 0.25;
+    margin-bottom: 6px;
+    filter: drop-shadow(0 0 20px rgba(183, 148, 255, 0.4));
+  }
+  .empty-hint .sub-hint { font-size: 11.5px; opacity: 0.7; }
+
+  .tooltip {
+    position: fixed;
+    background: rgba(15, 12, 28, 0.96);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 11px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s;
+    z-index: 100;
+    backdrop-filter: blur(16px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  .tooltip.show { opacity: 1; }
+  .tooltip .t-label {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .tooltip .t-meta {
+    color: var(--text-dim);
+    margin-top: 2px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+  }
+  .tooltip .t-hint {
+    color: var(--accent-rose);
+    margin-top: 4px;
+    font-size: 10px;
+  }
+
+  /* SVG node visual states */
+  .node { transition: opacity 0.3s; }
+  .pulse-ring { animation: pulse 1.6s ease-out; transform-origin: center; }
+  @keyframes pulse {
+    0%   { r: 12; opacity: 0.9; }
+    100% { r: 56; opacity: 0; }
+  }
+
+  .bg-status {
+    font-size: 11.5px;
+    color: var(--text-faint);
+    padding: 8px 16px;
+    border-top: 1px solid var(--border-soft);
+    background: rgba(15, 12, 28, 0.6);
+    font-family: 'JetBrains Mono', monospace;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    position: relative;
+    z-index: 1;
+  }
+  .bg-status.active { color: var(--accent-warm); }
+  .bg-status.error  { color: #ff7a7a; }
+  .bg-status .status-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 8px currentColor;
+  }
+  .bg-status.active .status-dot { animation: dotPulse 1.2s ease-in-out infinite; }
+
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="brain-icon">🧠</span>Temporal Graph Memory</h1>
+  <div class="sub">Chat naturally on the left. The plugin extracts entities into a live graph — quietly, in the background.</div>
+</header>
+
+<div class="layout">
+
+  <!-- Chat Panel -->
+  <div class="panel chat-panel">
+    <div class="panel-header">
+      <div class="title-group">
+        <span class="dot-live"></span>
+        <span class="title">Conversation</span>
+      </div>
+      <span style="font-size:10.5px;color:var(--text-faint);font-weight:400;font-family:'JetBrains Mono',monospace" id="modelLabel"></span>
+    </div>
+    <div class="chat-body" id="chatBody">
+      <div class="empty-chat" id="emptyChat">
+        <div class="icon">✨</div>
+        <div class="hint">Say something to get started</div>
+        <div class="sub-hint">Try Korean or English — anything goes</div>
+      </div>
+    </div>
+    <div class="chat-input-row">
+      <div class="input-wrap">
+        <textarea id="chatInput" placeholder="메시지를 입력하세요... (Enter로 전송, Shift+Enter 줄바꿈)" rows="1"></textarea>
+      </div>
+      <button id="sendBtn" class="send-btn" aria-label="Send">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12h14M13 6l6 6-6 6"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Graph Panel -->
+  <div class="panel graph-panel">
+    <div class="panel-header">
+      <div class="title-group">
+        <span class="dot-live"></span>
+        <span class="title">Graph Memory</span>
+      </div>
+      <div class="graph-stats">
+        <span class="stat">Nodes <span class="num" id="nodeCount">0</span></span>
+        <span class="stat">Edges <span class="num" id="edgeCount">0</span></span>
+        <span class="stat">Turn <span class="num" id="turnNum">0</span></span>
+      </div>
+    </div>
+    <div class="graph-canvas">
+      <svg id="graphSvg">
+        <defs>
+          <radialGradient id="grad-person" cx="35%" cy="35%">
+            <stop offset="0%" stop-color="#bae6fd"/>
+            <stop offset="100%" stop-color="#0ea5e9"/>
+          </radialGradient>
+          <radialGradient id="grad-place" cx="35%" cy="35%">
+            <stop offset="0%" stop-color="#bbf7d0"/>
+            <stop offset="100%" stop-color="#10b981"/>
+          </radialGradient>
+          <radialGradient id="grad-event" cx="35%" cy="35%">
+            <stop offset="0%" stop-color="#fed7aa"/>
+            <stop offset="100%" stop-color="#f59e0b"/>
+          </radialGradient>
+          <radialGradient id="grad-concept" cx="35%" cy="35%">
+            <stop offset="0%" stop-color="#e9d5ff"/>
+            <stop offset="100%" stop-color="#a855f7"/>
+          </radialGradient>
+          <radialGradient id="grad-time" cx="35%" cy="35%">
+            <stop offset="0%" stop-color="#fecaca"/>
+            <stop offset="100%" stop-color="#ef4444"/>
+          </radialGradient>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="4" result="blur"/>
+            <feMerge>
+              <feMergeNode in="blur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+          <filter id="glow-strong" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="8" result="blur"/>
+            <feMerge>
+              <feMergeNode in="blur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+        </defs>
+      </svg>
+      <div class="legend">
+        <div class="item"><span class="legend-dot person"></span> Person</div>
+        <div class="item"><span class="legend-dot place"></span> Place</div>
+        <div class="item"><span class="legend-dot event"></span> Event</div>
+        <div class="item"><span class="legend-dot concept"></span> Concept</div>
+        <div class="item"><span class="legend-dot time"></span> Time</div>
+      </div>
+      <div class="empty-hint" id="emptyHint">
+        <div class="big-icon">🕸️</div>
+        <div>The graph builds itself as you chat.</div>
+        <div class="sub-hint">Send a message to see it come alive.</div>
+      </div>
+      <div class="tooltip" id="tooltip"></div>
+    </div>
+    <div class="bg-status" id="bgStatus">
+      <span class="status-dot"></span>
+      <span id="bgStatusText">Plugin idle.</span>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ============================================================
+// State
+// ============================================================
+const state = {
+  turn: 0,
+  messages: [],
+  nodes: new Map(),
+  edges: [],
+  selectedNodeId: null,
+  pendingExtractions: 0,
+};
+
+// Solid color (used for legend/labels). Node fills use SVG gradients.
+const TYPE_COLORS = {
+  person:  "#7dd3fc",
+  place:   "#6ef0c0",
+  event:   "#ffb86b",
+  concept: "#d8b4fe",
+  time:    "#ff8a8a",
+};
+const TYPE_GRADIENTS = {
+  person:  "url(#grad-person)",
+  place:   "url(#grad-place)",
+  event:   "url(#grad-event)",
+  concept: "url(#grad-concept)",
+  time:    "url(#grad-time)",
+};
+
+function calculateDecay(ageTurns) {
+  const k = 0.1;
+  return Math.max(0.2, 1.0 - ageTurns * k);
+}
+
+function getConnectedIds(nodeId) {
+  const set = new Set([nodeId]);
+  state.edges.forEach(e => {
+    if (e.from === nodeId) set.add(e.to);
+    if (e.to === nodeId)   set.add(e.from);
+  });
+  return set;
+}
+
+// ============================================================
+// Graph rendering
+// ============================================================
+const svg     = document.getElementById("graphSvg");
+const tooltip = document.getElementById("tooltip");
+const SVG_NS  = "http://www.w3.org/2000/svg";
+
+// Capture <defs> once so re-renders don't blow it away.
+const defsHTML = svg.querySelector("defs").outerHTML;
+
+function layoutNodes() {
+  const W = svg.clientWidth, H = svg.clientHeight;
+  const nodes = Array.from(state.nodes.values());
+  if (!nodes.length) return;
+  const cx = W / 2, cy = H / 2;
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+  nodes.forEach((node, i) => {
+    if (node.x === undefined) {
+      const r = 60 + Math.sqrt(i) * 56;
+      const theta = i * GOLDEN;
+      node.x = cx + r * Math.cos(theta);
+      node.y = cy + r * Math.sin(theta);
+    }
+  });
+  for (let iter = 0; iter < 12; iter++) {
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.sqrt(dx*dx + dy*dy + 0.1);
+        if (d < 110) {
+          const push = (110 - d) / 2;
+          const ux = dx/d, uy = dy/d;
+          a.x -= ux * push * 0.5; a.y -= uy * push * 0.5;
+          b.x += ux * push * 0.5; b.y += uy * push * 0.5;
+        }
+      }
+    }
+    nodes.forEach(node => {
+      node.x = Math.max(50, Math.min(W - 50, node.x));
+      node.y = Math.max(50, Math.min(H - 50, node.y));
+    });
+  }
+}
+
+function curvedPath(a, b) {
+  const mx = (a.x + b.x) / 2;
+  const my = (a.y + b.y) / 2;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  // Slight perpendicular offset for the control point → gentle curve
+  const offset = 0.12;
+  const cx = mx - dy * offset;
+  const cy = my + dx * offset;
+  return { d: `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`, cx, cy };
+}
+
+function render() {
+  layoutNodes();
+  const current = state.turn;
+  const selectedId = state.selectedNodeId;
+  const connectedIds = selectedId ? getConnectedIds(selectedId) : null;
+  const DIM = 0.10;
+
+  document.getElementById("emptyHint").style.display =
+    state.nodes.size === 0 ? "flex" : "none";
+
+  let edgeSvg = "";
+  state.edges.forEach(e => {
+    const a = state.nodes.get(e.from);
+    const b = state.nodes.get(e.to);
+    if (!a || !b) return;
+    const decay = calculateDecay(current - e.addedTurn);
+    let opacity = Math.max(0.18, decay * 0.55);
+    let stroke = "rgba(180, 165, 220, 0.45)", labelColor = "rgba(180, 165, 220, 0.7)";
+    let glow = "";
+
+    if (selectedId) {
+      const touches = (e.from === selectedId || e.to === selectedId);
+      if (touches) {
+        stroke = "#ffb86b";
+        labelColor = "#ffb86b";
+        opacity = Math.max(0.92, opacity);
+        glow = 'filter="url(#glow)"';
+      } else {
+        opacity *= DIM;
+      }
+    }
+    const path = curvedPath(a, b);
+    const sw = (selectedId && (e.from === selectedId || e.to === selectedId))
+      ? 2.2 + decay : 1.1 + decay * 0.8;
+
+    edgeSvg += `
+      <path d="${path.d}" stroke="${stroke}" stroke-width="${sw}"
+            fill="none" opacity="${opacity}" ${glow}/>
+      <text x="${path.cx}" y="${path.cy}" fill="${labelColor}"
+            font-size="9.5" font-family="Inter, sans-serif" font-weight="500"
+            text-anchor="middle" opacity="${opacity * 0.95}"
+            style="pointer-events:none; letter-spacing: 0.02em">${e.rel}</text>`;
+  });
+
+  let nodeSvg = "";
+  Array.from(state.nodes.values()).forEach(node => {
+    const age = current - node.addedTurn;
+    const decay = calculateDecay(age);
+    let opacity = Math.max(0.30, decay);
+    let size = 12 + decay * 8;
+    const grad = TYPE_GRADIENTS[node.type] || TYPE_GRADIENTS.concept;
+    const solidColor = TYPE_COLORS[node.type] || TYPE_COLORS.concept;
+    const justAdded = (age === 0);
+    const isSelected = (selectedId === node.id);
+    const isConnected = connectedIds && connectedIds.has(node.id);
+    if (selectedId && !isConnected) opacity *= DIM;
+    if (isSelected) size += 4;
+
+    const halo = isSelected
+      ? `<circle cx="${node.x}" cy="${node.y}" r="${size + 8}"
+                  fill="none" stroke="#ffb86b" stroke-width="2.5"
+                  opacity="0.95" filter="url(#glow)"/>` : '';
+
+    const filterAttr = isSelected ? 'filter="url(#glow-strong)"' :
+                       (justAdded ? 'filter="url(#glow)"' : '');
+
+    nodeSvg += `
+      ${justAdded ? `<circle class="pulse-ring" cx="${node.x}" cy="${node.y}"
+                              r="12" fill="none" stroke="${solidColor}" stroke-width="2.5"/>` : ''}
+      ${halo}
+      <g class="node" data-id="${node.id}" data-type="${node.type}"
+         data-turn="${node.addedTurn}" data-decay="${decay.toFixed(2)}"
+         style="cursor:pointer">
+        <circle cx="${node.x}" cy="${node.y}" r="${size}"
+                fill="${grad}" opacity="${opacity}" ${filterAttr}
+                stroke="${isSelected ? '#ffb86b' : 'rgba(255,255,255,0.20)'}"
+                stroke-width="${isSelected ? 2.5 : 1.5}"/>
+        <text x="${node.x}" y="${node.y + size + 14}"
+              fill="${isSelected ? '#ffb86b' : '#ece9ff'}"
+              font-size="${isSelected ? 12.5 : 11.5}"
+              font-family="Inter, sans-serif"
+              font-weight="${isSelected ? 700 : 500}"
+              text-anchor="middle" opacity="${opacity}"
+              style="pointer-events:none; letter-spacing:-0.01em">${node.id}</text>
+      </g>`;
+  });
+
+  svg.innerHTML = defsHTML + edgeSvg + nodeSvg;
+
+  svg.querySelectorAll(".node").forEach(g => {
+    g.addEventListener("mousemove", ev => {
+      const id = g.dataset.id;
+      const conn = state.edges.filter(e => e.from === id || e.to === id).length;
+      tooltip.innerHTML = `
+        <div class="t-label">${id}</div>
+        <div class="t-meta">type · ${g.dataset.type}</div>
+        <div class="t-meta">turn · ${g.dataset.turn} · decay ${g.dataset.decay}</div>
+        <div class="t-meta">connections · ${conn}</div>
+        <div class="t-hint">click to highlight neighbors</div>`;
+      tooltip.classList.add("show");
+      tooltip.style.left = (ev.clientX + 14) + "px";
+      tooltip.style.top  = (ev.clientY + 14) + "px";
+    });
+    g.addEventListener("mouseleave", () => tooltip.classList.remove("show"));
+    g.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const id = g.dataset.id;
+      state.selectedNodeId = (state.selectedNodeId === id) ? null : id;
+      render();
+    });
+  });
+
+  document.getElementById("nodeCount").textContent = state.nodes.size;
+  document.getElementById("edgeCount").textContent = state.edges.length;
+  document.getElementById("turnNum").textContent  = state.turn;
+}
+
+svg.addEventListener("click", () => {
+  if (state.selectedNodeId !== null) {
+    state.selectedNodeId = null;
+    render();
+  }
+});
+window.addEventListener("resize", render);
+
+// ============================================================
+// Background-status helper
+// ============================================================
+const bgStatus     = document.getElementById("bgStatus");
+const bgStatusText = document.getElementById("bgStatusText");
+function updateBgStatus() {
+  if (state.pendingExtractions > 0) {
+    bgStatus.className = "bg-status active";
+    bgStatusText.textContent = `extracting in background · ${state.pendingExtractions} pending`;
+  } else {
+    bgStatus.className = "bg-status";
+    bgStatusText.textContent = "plugin idle";
+  }
+}
+updateBgStatus();
+
+// ============================================================
+// Chat
+// ============================================================
+const chatBody  = document.getElementById("chatBody");
+const chatInput = document.getElementById("chatInput");
+const sendBtn   = document.getElementById("sendBtn");
+const emptyChat = document.getElementById("emptyChat");
+
+// Auto-grow textarea
+chatInput.addEventListener("input", () => {
+  chatInput.style.height = "auto";
+  chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + "px";
+});
+
+function ensureChatStarted() {
+  if (emptyChat && emptyChat.parentElement) emptyChat.remove();
+}
+
+function appendMessageRow(role, text) {
+  ensureChatStarted();
+  const row = document.createElement("div");
+  row.className = `msg-row ${role}`;
+  const avatar = document.createElement("div");
+  avatar.className = `avatar ${role}`;
+  avatar.textContent = role === "user" ? "You" : "AI";
+  if (role === "user") avatar.textContent = "U";
+  if (role === "ai")   avatar.textContent = "A";
+  const bubble = document.createElement("div");
+  bubble.className = `msg ${role}`;
+  bubble.innerHTML = `<span class="content"></span>`;
+  bubble.querySelector(".content").textContent = text;
+  row.appendChild(avatar);
+  row.appendChild(bubble);
+  chatBody.appendChild(row);
+  chatBody.scrollTop = chatBody.scrollHeight;
+  return bubble;
+}
+
+function appendExtractTag() {
+  const tag = document.createElement("div");
+  tag.className = "extract-tag pending";
+  tag.innerHTML = `<span class="pulse-dot"></span>plugin extracting…`;
+  chatBody.appendChild(tag);
+  chatBody.scrollTop = chatBody.scrollHeight;
+  return tag;
+}
+
+async function sendMessage() {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  chatInput.value = "";
+  chatInput.style.height = "auto";
+  sendBtn.disabled = true;
+
+  state.turn += 1;
+  const turnNum = state.turn;
+
+  appendMessageRow("user", text);
+  state.messages.push({ role: "user", content: text });
+
+  const aiBubble = appendMessageRow("ai", "");
+  const aiContent = aiBubble.querySelector(".content");
+  // Show streaming cursor while waiting for first token
+  aiBubble.innerHTML = `<span class="content"></span><span class="typing-cursor"></span>`;
+  const aiContentEl = aiBubble.querySelector(".content");
+  const cursorEl    = aiBubble.querySelector(".typing-cursor");
+
+  let aiText = "";
+  try {
+    const resp = await fetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: state.messages }),
+    });
+    if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const events = buf.split("\n\n");
+      buf = events.pop();
+      for (const ev of events) {
+        const line = ev.trim();
+        if (!line.startsWith("data: ")) continue;
+        const data = line.slice(6).trim();
+        if (data === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed.delta) {
+            aiText += parsed.delta;
+            aiContentEl.textContent = aiText;
+            chatBody.scrollTop = chatBody.scrollHeight;
+          } else if (parsed.error) {
+            aiContentEl.textContent = `[error] ${parsed.error}`;
+          }
+        } catch {}
+      }
+    }
+  } catch (err) {
+    aiContentEl.textContent = `[chat error] ${err.message}`;
+    if (cursorEl) cursorEl.remove();
+    sendBtn.disabled = false;
+    return;
+  }
+
+  if (cursorEl) cursorEl.remove();
+  state.messages.push({ role: "assistant", content: aiText });
+  sendBtn.disabled = false;
+  chatInput.focus();
+
+  // Background extraction — fire-and-forget
+  const tag = appendExtractTag();
+  state.pendingExtractions += 1;
+  updateBgStatus();
+  runExtractionInBackground(text, aiText, turnNum, tag);
+}
+
+async function runExtractionInBackground(userMsg, aiMsg, turnNum, tag) {
+  try {
+    const t0 = performance.now();
+    const resp = await fetch("/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_message: userMsg,
+        ai_response: aiMsg,
+        existing_entities: Array.from(state.nodes.keys()),
+      }),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const ms = Math.round(performance.now() - t0);
+
+    let added = 0, edgesAdded = 0;
+    (data.entities || []).forEach(e => {
+      if (e && e.id && !state.nodes.has(e.id)) {
+        state.nodes.set(e.id, {
+          id: e.id,
+          type: ["person","place","event","concept","time"].includes(e.type) ? e.type : "concept",
+          addedTurn: turnNum,
+        });
+        added += 1;
+      }
+    });
+    (data.edges || []).forEach(e => {
+      if (e && e.from && e.to && e.rel) {
+        state.edges.push({ ...e, addedTurn: turnNum });
+        edgesAdded += 1;
+      }
+    });
+
+    if (added > 0 || edgesAdded > 0) render();
+
+    tag.className = "extract-tag done";
+    tag.innerHTML = `✓ extracted ${added} node${added===1?'':'s'} · ${edgesAdded} edge${edgesAdded===1?'':'s'} <span class="ms">${ms}ms</span>`;
+  } catch (err) {
+    tag.className = "extract-tag error";
+    tag.textContent = `extract failed · ${err.message}`;
+  } finally {
+    state.pendingExtractions -= 1;
+    updateBgStatus();
+  }
+}
+
+sendBtn.addEventListener("click", sendMessage);
+chatInput.addEventListener("keydown", e => {
+  // Ignore Enter while IME is composing (Korean/Japanese/Chinese input).
+  // Without this guard, pressing Enter mid-composition submits the half-formed
+  // character and then the IME commits the final one — looks like the last
+  // character is duplicated.
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+render();
+</script>
+</body>
+</html>
